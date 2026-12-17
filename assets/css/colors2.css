@@ -2,8 +2,11 @@
 
 #header {
   background-color: rgb(27, 27, 27);
+  /* dark, roughly even-lightness sweep (purple -> blue -> teal -> green) so white text reads everywhere */
+  background-image: linear-gradient(90deg, #1b1b1b 0%, #2b1d4a 30%, #1e3f6e 55%, #155e6b 78%, #1f7350 100%);
   padding-top: 1em;
-  padding-left: 1em;
+  /* line the text up with the section headings: #content's side margin + box border (3px) + box padding (.5em) */
+  padding-left: calc(max(2.5%, (100% - 100em) / 2) + 3px + 0.5em);
   min-height: 6em;
   overflow: hidden;
 }
@@ -15,6 +18,22 @@
   padding-right: 1em;
   padding-top: 0.5em;
 }  */
+
+#header h1,
+#header h2 {
+  font-family: 'Oswald', Helvetica, Arial, sans-serif;
+}
+
+#header h1 {
+  font-size: 2.2em;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+#header h2 {
+  font-size: 1.65em;
+  font-weight: 400;
+}
 
 #header h1 {
   margin: 0px;
@@ -322,7 +341,7 @@ body {
 
 .subcontent {
   border-style: solid;
-  border-color: #e0e0e0;
+  border-color: #e4e9f1;
   border-radius: .5em;
   margin-top: 1em;
   padding-left: .5em;
@@ -634,4 +653,32 @@ input[type="radio"] {
   background-repeat: no-repeat;
   opacity: .9;
   background-color: #858484;
+}
+/* section headings use the dark blue from the header gradient */
+#content h3 {
+  color: #1e3f6e;
+  font-family: 'Oswald', Helvetica, Arial, sans-serif;
+  font-weight: 500;
+  font-size: 1.45em;
+  letter-spacing: 0.02em;
+  margin: 0.35em 0 0.3em 0;
+}
+
+/* sub-headings in the About section */
+#content h4 {
+  font-size: 1.1em;
+}
+
+/* ">" marker after each section heading */
+#content h3::after {
+  /* bold chevron drawn from two borders, in the heading color */
+  content: "";
+  display: inline-block;
+  width: 0.38em;
+  height: 0.38em;
+  border-right: 0.13em solid currentColor;
+  border-top: 0.13em solid currentColor;
+  transform: rotate(45deg);
+  margin-left: 0.3em;
+  vertical-align: 0.07em;
 }
