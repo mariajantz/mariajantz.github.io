@@ -89,6 +89,24 @@ body {
   display: flex;
 }
 
+/* Settings box: Generate colors sits centered along the bottom */
+#settings-box {
+  display: flex;
+  flex-direction: column;
+}
+
+#settings-box > .flex-container {
+  flex-grow: 1;
+}
+
+#settings-footer {
+  display: flex;
+  justify-content: center;
+  margin-top: auto;
+  margin-left: -0.5em; /* cancel the box's left padding so the button is truly centered */
+  padding: 0 0 1em 0;
+}
+
 #saved {
   margin-left: 1em;
   flex-grow: 1; 
@@ -336,6 +354,7 @@ body {
 
 /* text buttons in the side panels (icon buttons use .btn / .lock below) */
 #settings-left button,
+#settings-footer button,
 #colors-left button,
 #export-left button {
   font: inherit;
@@ -353,6 +372,7 @@ body {
 }
 
 #settings-left button:hover:not(:disabled),
+#settings-footer button:hover:not(:disabled),
 #colors-left button:hover:not(:disabled),
 #export-left button:hover:not(:disabled) {
   background-color: #ebebef;
@@ -360,6 +380,7 @@ body {
 }
 
 #settings-left button:active:not(:disabled),
+#settings-footer button:active:not(:disabled),
 #colors-left button:active:not(:disabled),
 #export-left button:active:not(:disabled) {
   transform: translateY(1px);
@@ -367,6 +388,7 @@ body {
 }
 
 #settings-left button:focus-visible,
+#settings-footer button:focus-visible,
 #colors-left button:focus-visible,
 #export-left button:focus-visible,
 .btn:focus-visible,
@@ -376,6 +398,7 @@ body {
 }
 
 #settings-left button:disabled,
+#settings-footer button:disabled,
 #colors-left button:disabled,
 #export-left button:disabled {
   opacity: 0.45;
@@ -383,8 +406,27 @@ body {
   box-shadow: none;
 }
 
+/* text buttons with a leading icon */
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45em;
+}
+
+.btn-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.icon-btn:disabled .btn-icon {
+  opacity: 0.6;
+}
+
 /* primary actions */
 #settings-left button.click,
+#settings-footer button.click,
 #colors-left button.click {
   color: #fff;
   font-weight: bold;
@@ -393,6 +435,7 @@ body {
 }
 
 #settings-left button.click:hover,
+#settings-footer button.click:hover,
 #colors-left button.click:hover {
   background-color: #3a3a3a;
   border-color: #3a3a3a;
@@ -478,6 +521,42 @@ input[type="checkbox"]:focus-visible {
 input[type="radio"] {
   accent-color: #1b1b1b;
   cursor: pointer;
+}
+
+/* "enter your own colors" box */
+#color-list {
+  box-sizing: border-box;
+  width: 11rem;
+  margin: 0.3em 0 0.4em 0;
+  padding: 0.35em 0.45em;
+  font-family: "Courier New", Courier, monospace;
+  font-size: 0.8rem;
+  color: #1b1b1b;
+  background-color: #fff;
+  border: 1px solid #c9c9cf;
+  border-radius: 6px;
+  resize: vertical;
+}
+
+#color-list:hover {
+  border-color: #aeaeb6;
+}
+
+#color-list:focus {
+  outline: none;
+  border-color: #435980;
+  box-shadow: 0 0 0 3px rgba(67, 89, 128, 0.2);
+}
+
+#color-list-msg {
+  max-width: 11rem;
+  margin-top: 0.4em;
+  font-size: 0.8rem;
+  color: #555;
+}
+
+#color-list-msg.list-error {
+  color: #b00020;
 }
 
 /* dropdowns to match */

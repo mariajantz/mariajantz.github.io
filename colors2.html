@@ -28,7 +28,7 @@
 
     <div id="content">
         <div class="settings-save">
-        <div class="subcontent">
+        <div class="subcontent" id="settings-box">
 
             <h3>Settings</h3>
             <div class="flex-container">
@@ -53,8 +53,6 @@
                     <br><br>
                     <button id="reset" type="button" onclick="">Reset Default</button>
                     <br><br>
-                    <button class="click" id='generate' type="button" onclick="">Generate colors</button>
-                    <br><br>
                     <div id="mpl-load">
                         <span>Load matplotlib colormap</span>
                         <span class="tooltip"></span><span class="tooltiptext">Load one of matplotlib's built-in colormaps, sampled at the
@@ -63,6 +61,18 @@
                             option and use an odd number of colors.</span>
                         <br>
                         <select id="mpl-cmap"></select>
+                    </div>
+                    <br>
+                    <div id="list-load">
+                        <span>Enter your own colors</span>
+                        <span class="tooltip"></span><span class="tooltiptext">Paste 2–20 colors in any mix of formats: hex (#1f77b4 or 1f77b4),
+                            rgb(31, 119, 180), [31, 119, 180] or (0.12, 0.47, 0.71), or CSS names like teal.</span>
+                        <br>
+                        <textarea id="color-list" rows="3" spellcheck="false"
+                            placeholder="#1f77b4, #ff7f0e, rgb(44, 160, 44), [0.84, 0.15, 0.16]"></textarea>
+                        <br>
+                        <button id="color-list-btn" type="button">Load colors</button>
+                        <div id="color-list-msg" role="status"></div>
                     </div>
                 </div>
 
@@ -154,9 +164,12 @@
 
             </div>
 
+            <div id="settings-footer">
+                <button class="click" id='generate' type="button" onclick="">Generate colors</button>
+            </div>
         </div>
         <div class="subcontent" id="saved">
-            <h3>Saved (max 5)</h3>
+            <h3>Saved (max 10)</h3>
             <div id="saved-target"></div>
         </div>
         </div>
@@ -171,7 +184,7 @@
                     <button class="click" id='regenerate' type="button" onclick="">Regenerate colors</button>
                     <br><br>
 
-                    <button id="add-color" type="button" onclick="">Add color</button>
+                    <button id="add-color" class="icon-btn" type="button" onclick=""><svg class="btn-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3 V13 M3 8 H13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Add color</button>
                                 <br><br>
                     <span id="apply-smooth-wrap">
                         <button id="apply-smooth" type="button">Use smoothed colors</button>
@@ -195,7 +208,7 @@
                     <!-- <p id="undosteps">0</p> -->
 
                     <br><br>
-                    <button id="unlock" type="button">Unlock All</button>
+                    <button id="unlock" class="icon-btn" type="button"><img class="btn-icon" src="assets/img/unlock.png" alt="">Unlock All</button>
 
                     <br><br>
                     <button id="savebutton" type="button">Save color set</button>

@@ -65,6 +65,7 @@ function initializePage() {
     document.getElementById('plots-left').onclick = restylePlot;
     populateCmapSelect();
     document.getElementById('mpl-cmap').onchange = loadMplCmap;
+    document.getElementById('color-list-btn').onclick = loadColorList;
 
     //keep the L* plot aligned with the color columns when the window resizes,
     //and the categorical plots level with the distance matrix
@@ -103,7 +104,7 @@ function saveVals() {
     //populate the colors to the saved zone
     var sdiv = document.getElementById('saved-target'); 
 
-    if (sdiv.children.length>=5){
+    if (sdiv.children.length>=10){
         return
     }
 
@@ -318,6 +319,128 @@ function loadMplCmap() {
 
     updateGrid(clrArr, Array(clrArr.length).fill(0));
     updateUndo();
+}
+
+function parseColorList(text) {
+    //pull every color out of free text. Accepts hex (#abc, #aabbcc, aabbcc), rgb()/rgba(),
+    //[r, g, b] or (r, g, b) in 0-255 or 0-1, and CSS color names. Returns {colors, skipped}.
+    const re = /(rgba?\([^)]*\))|([\[(]\s*-?[\d.]+\s*,\s*-?[\d.]+\s*,\s*-?[\d.]+\s*(?:,\s*[\d.]+\s*)?[\])])|(#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b|\b[0-9a-fA-F]{6}\b)|(\b[a-zA-Z]+\b)/g;
+    let colors = [];
+    let skipped = [];
+    let m;
+    while ((m = re.exec(text)) !== null) {
+        let tok = m[0];
+        try {
+            if (m[1]) {
+                //rgb(...) / rgba(...)
+                let nums = tok.match(/-?[\d.]+%?/g) || [];
+                if (nums.length < 3) throw 0;
+                colors.push(nums.slice(0, 3).map(v => v.endsWith('%') ? parseFloat(v) * 2.55 : +v));
+            } else if (m[2]) {
+                //[r, g, b] or (r, g, b): treat as 0-1 if every value is <= 1
+                let nums = tok.match(/-?[\d.]+/g).slice(0, 3).map(Number);
+                let scale = nums.every(v => v <= 1) ? 255 : 1;
+                colors.push(nums.map(v => v * scale));
+            } else if (m[3]) {
+                colors.push(chroma(tok.startsWith('#') ? tok : '#' + tok).rgb());
+            } else if (m[4]) {
+                //words: keep only real CSS color names (ignore e.g. "import", "cmap")
+                if (chroma.valid(tok.toLowerCase())) {
+                    colors.push(chroma(tok.toLowerCase()).rgb());
+                }
+                continue;
+            }
+        } catch (e) {
+            skipped.push(tok);
+        }
+    }
+    //clamp to 0-255 integers
+    colors = colors.map(c => c.map(v => Math.max(0, Math.min(255, Math.round(v)))));
+    return { colors: colors, skipped: skipped };
+}
+
+function loadColorList() {
+    let msg = document.getElementById('color-list-msg');
+    let parsed = parseColorList(document.getElementById('color-list').value);
+    let clrs = parsed.colors;
+    let note = '';
+
+    if (clrs.length == 0) {
+        msg.className = 'list-error';
+        msg.textContent = 'No colors found. Try hex codes like #1f77b4.';
+        return;
+    }
+    if (clrs.length < 2 && curScheme == 'grad') {
+        msg.className = 'list-error';
+        msg.textContent = 'Enter at least 2 colors for a gradient.';
+        return;
+    }
+    //categorical: add to the colors already there (keeping their locks) instead of replacing them
+    let appendCat = curScheme != 'grad';
+    let existing = appendCat ? undoArr[undoIdx].map(c => c.slice()) : [];
+    let existingLocks = appendCat ? getLocked() : [];
+    if (appendCat) {
+        let have = new Set(existing.map(c => c.join(',')));
+        let fresh = clrs.filter(c => !have.has(c.join(',')));
+        if (fresh.length < clrs.length) {
+            note += ' (' + (clrs.length - fresh.length) + ' already in the set)';
+        }
+        clrs = fresh;
+    }
+    let room = 20 - existing.length;
+    let limitNote = '';
+    if (clrs.length > room) {
+        limitNote = ' (only ' + Math.max(room, 0) + ' more fit; the tool holds 20)';
+        clrs = clrs.slice(0, Math.max(room, 0));
+    }
+    if (parsed.skipped.length) {
+        note += ' Skipped: ' + parsed.skipped.join(', ');
+    }
+    if (appendCat && clrs.length == 0) {
+        msg.className = 'list-error';
+        msg.textContent = 'No colors added' + note;
+        return;
+    }
+    let added = clrs.length;
+    if (appendCat) {
+        existingLocks = existingLocks.concat(Array(clrs.length).fill(1));
+        clrs = existing.concat(clrs);
+    }
+
+    document.getElementById('export-spec').checked = false;
+    let n = +document.getElementById('num_clrs').value;
+
+    if (curScheme == 'grad' && clrs.length < n) {
+        //fewer colors than the gradient has: use them as evenly spaced, locked anchors
+        //(in the order given) and fill in the gradient between them
+        document.getElementById('diverging').checked = false;
+        let tmp = stretchLocks(clrs, Array(clrs.length).fill(1), n);
+        updateGrid(tmp[0], tmp[1]);
+        setLockedTopRow(tmp[0]);
+        updateUndo(); //keeps the raw anchors in the undo history
+        regenColors();
+        note = ' as anchors of a ' + n + '-color gradient' + note;
+    } else {
+        if (curScheme == 'grad') {
+            document.getElementById('diverging').checked = false;
+        }
+        //new colors are locked, so regenerate/add color keep them
+        updateGrid(clrs, appendCat ? existingLocks : Array(clrs.length).fill(1));
+        setLockedTopRow(clrs);
+        updateUndo();
+        checkMinWidth();
+        togglePlots(clrs);
+
+        //the grid stops adding columns when the window is too narrow for more
+        let shown = document.querySelectorAll('#color-grid .row-1').length;
+        if (shown < clrs.length) {
+            added = Math.max(0, shown - existing.length);
+            limitNote = ' (only ' + shown + ' colors fit at this window width)';
+        }
+    }
+
+    msg.className = '';
+    msg.textContent = (appendCat ? 'Added ' : 'Loaded ') + added + (added == 1 ? ' color' : ' colors') + limitNote + note;
 }
 
 function populatePlots() {
@@ -1471,6 +1594,7 @@ function undo() {
 
     updateGrid(undoArr[undoIdx], lockArr[undoIdx]);
     setLockedTopRow(undoArr[undoIdx]);
+    checkMinWidth();
 
     document.getElementById('redo').disabled = false;
     if (undoIdx == 0) {
@@ -1487,6 +1611,7 @@ function redo() {
     //step forward in undo Array
     updateGrid(undoArr[undoIdx], lockArr[undoIdx]);
     setLockedTopRow(undoArr[undoIdx]);
+    checkMinWidth();
 
     document.getElementById('undo').disabled = false;
     //if at the end of the array, disable
@@ -2620,7 +2745,9 @@ function populateColor(r, g, b) {
     });
 
     cpicker.on('close',
-        () => { updateUndo() }
+        //only record an undo step if a color actually changed (the picker also fires
+        //'close' when it's created, which used to add a duplicate undo step per new column)
+        () => { if (gridChangedSinceUndo()) { updateUndo(); } }
     )
 
     cpickArr['cpick-' + col.id] = cpicker;
@@ -2630,6 +2757,14 @@ function populateColor(r, g, b) {
 
     //check if the add button needs to be disabled
     checkMinWidth();
+}
+
+function gridChangedSinceUndo() {
+    //true if the top-row colors differ from the current undo state
+    let cur = [...document.getElementById('color-grid').children].map(col =>
+        colorValues(col.children[1].style.backgroundColor).slice(0, 3).map(Math.round).join(','));
+    let saved = (undoArr[undoIdx] || []).map(c => c.map(Math.round).join(','));
+    return cur.length != saved.length || cur.some((c, i) => c != saved[i]);
 }
 
 function getInitRow(){
