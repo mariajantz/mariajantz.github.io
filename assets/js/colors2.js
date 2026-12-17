@@ -5,13 +5,10 @@
 //by Maria Jantz, 2023
 
 //TODO NEXT
-//generate matlab code for colormap
 //check the uniformity situation/lightness situation - may need to mess with axes. 
 //change ideal for diverging case (3 point not 2)
 //add uniformity calculation for each of the different types of colorblindness
-//fix the weird jumpiness in the images (make smaller?)
 
-//LATER MAYBE
 //add constrain saturation?
 //Add input by a list???
 //add "share palette" link that auto inputs the colors (maybe just add hexes at end of link? or rgb vals)
@@ -25,6 +22,9 @@ const cpickArr = {}; //these have to be globally tracked because they're objects
 let undoIdx = -1;
 let catVisited = false;
 let clrOut = []; //current color (done separately bc of smoothing)
+var curScheme = ''; //'cat' or 'grad': which layout the grid currently uses
+var stretchLocksNext = false; //set when switching to gradient so the next regen stretches locks
+var recolorState = {}; //example images in the plots section, per image: {img, spec_clrs}
 
 initializePage()
 
@@ -49,10 +49,11 @@ function initializePage() {
     document.getElementById('redo').disabled = true;
     document.getElementById('reset').onclick = resetDefaults;
     document.getElementById('unlock').onclick = unlockAll;
+    document.getElementById('apply-smooth').onclick = applySmoothed;
     document.getElementById('generate').onclick = regenColors;
     document.getElementById('regenerate').onclick = regenColors;
     document.getElementById('grad-scheme').onclick = gradDefaults;
-    document.getElementById('cat-scheme').onclick = catDefaults;
+    document.getElementById('cat-scheme').onclick = switchToCat;
     document.getElementById('add-color').onclick = addColor;
     document.getElementById('export-left').onchange = exportVals;
     document.getElementById('export-reset').onclick = exportVals;
@@ -62,6 +63,23 @@ function initializePage() {
     document.getElementById('max_bright').addEventListener('change', function () { validBright(this); });
     document.getElementById('sort').onmouseup = sort;
     document.getElementById('plots-left').onclick = restylePlot;
+    populateCmapSelect();
+    document.getElementById('mpl-cmap').onchange = loadMplCmap;
+
+    //keep the L* plot aligned with the color columns when the window resizes,
+    //and the categorical plots level with the distance matrix
+    let perceptResize;
+    window.addEventListener('resize', function () {
+        clearTimeout(perceptResize);
+        perceptResize = setTimeout(function () {
+            if (document.getElementById('percept-plot').style.display != 'none') {
+                populatePercept(undoArr[undoIdx]);
+            }
+            if (document.getElementById('dist-plot').style.display != 'none') {
+                syncPlotHeights();
+            }
+        }, 150);
+    });
 
     populatePlots();
     populatePercept(undoArr[undoIdx]);
@@ -108,10 +126,17 @@ function saveVals() {
     sset.style.marginBottom = '.5em'; 
 
 
+    let curLocks = getLocked();
     for (let clri = 0; clri < undoArr[undoIdx].length; clri++) {
         var sval = document.createElement('div');
         sval.style.width = '1.5em';
         sval.style.backgroundColor = "rgb(" + undoArr[undoIdx][clri][0] + "," + undoArr[undoIdx][clri][1] + "," + undoArr[undoIdx][clri][2] + ")";   
+        //remember lock state so it can be restored on load; mark locked swatches with a dark underline
+        sval.dataset.locked = curLocks[clri] ? '1' : '0';
+        if (curLocks[clri]) {
+            sval.style.boxShadow = 'inset 0 -4px 0 #1b1b1b';
+            sval.title = 'locked';
+        }
         sset.appendChild(sval)
     }
 
@@ -142,6 +167,7 @@ function saveVals() {
         repop.classList.add('light-' + light.checked)
         repop.classList.add('div-' + diverge.checked)
         repop.classList.add('smooth-' + smooth.value)
+        repop.classList.add('ends-' + document.getElementById('forceends').checked)
     }
 
     repop.addEventListener('click', function () {
@@ -162,10 +188,11 @@ function loadSaved(clrrow){
     let setLight = false; 
     let setDiverge = false; 
     let setSmooth = 30; 
+    let setEnds = false; 
     for (let i = 0; i < clrrow.children.length; i++) {
         if (clrrow.children[i].tagName == 'DIV'){
             clrArr.push(colorValues(clrrow.children[i].style.backgroundColor));
-            lockedArr.push(0) //unlock all
+            lockedArr.push(clrrow.children[i].dataset.locked == '1' ? 1 : 0) //restore saved locks
         }
         // console.log('classes', clrrow.children[i].classList)
         if (clrrow.children[i].classList.contains('repop')){
@@ -177,6 +204,7 @@ function loadSaved(clrrow){
                 setRad = 1;
                 setLight = clrrow.children[i].classList.contains('light-true')
                 setDiverge = clrrow.children[i].classList.contains('div-true')
+                setEnds = clrrow.children[i].classList.contains('ends-true')
                 for (var val = 0; val < clrrow.children[i].classList.length; val++) {
                     if (clrrow.children[i].classList[val].startsWith('smooth')) {
                         console.log(clrrow.children[i].classList[val].split('-')[1])
@@ -202,21 +230,101 @@ function loadSaved(clrrow){
         document.getElementById('lightcorrect').checked = setLight;
         document.getElementById('smoothing').value = setSmooth;
         document.getElementById('diverging').checked = setDiverge;
+        document.getElementById('forceends').checked = setEnds;
         
     }
 
     updateGrid(clrArr, lockedArr)
 
-    updateUndo();
+    updateUndo(); //keep the saved set itself in the undo history
+
+    //gradients only: then regenerate (same as the Regenerate Colors button) so the
+    //gradient is rebuilt with the saved settings; locked colors stay, the rest are redrawn.
+    //categorical sets load exactly as saved.
+    if (setRad == 1) {
+        regenColors();
+    }
 
 }
 
+
+function populateCmapSelect() {
+    //fill the matplotlib colormap dropdown from window.MPL_CMAPS (assets/js/mplcmaps.js)
+    let sel = document.getElementById('mpl-cmap');
+    if (!window.MPL_CMAPS) {
+        document.getElementById('mpl-load').style.display = 'none';
+        return;
+    }
+    //placeholder so every real map triggers a change event (including the first one)
+    let ph = document.createElement('option');
+    ph.value = '';
+    ph.textContent = 'Choose a colormap…';
+    ph.selected = true;
+    ph.disabled = true;
+    sel.appendChild(ph);
+    window.MPL_CMAPS.forEach(function (grp, gi) {
+        let og = document.createElement('optgroup');
+        og.label = grp.group;
+        grp.maps.forEach(function (m, mi) {
+            let opt = document.createElement('option');
+            opt.value = gi + '-' + mi;
+            opt.textContent = m.name;
+            og.appendChild(opt);
+        });
+        sel.appendChild(og);
+    });
+}
+
+function loadMplCmap() {
+    let sel = document.getElementById('mpl-cmap');
+    if (!sel.value) {
+        return;
+    }
+    let idx = sel.value.split('-').map(Number);
+    let grp = window.MPL_CMAPS[idx[0]];
+    let cmap = grp.maps[idx[1]];
+    let stops = cmap.colors.slice();
+
+    var radios = document.getElementsByClassName('scheme-type');
+    document.getElementById('export-spec').checked = false;
+    let clrArr = [];
+
+    if (grp.type != 'categorical' && radios[0].checked) {
+        //gradient-type map while in categorical mode: stay categorical and sample the map
+        //evenly at the current number of colors
+        let n = +document.getElementById('num_clrs').value;
+        clrArr = chroma.scale(stops).mode('rgb').colors(n).map(hexToRgbArr);
+    } else if (grp.type == 'categorical') {
+        //qualitative maps: use their listed colors as a categorical set
+        if (!radios[0].checked) {
+            radios[0].checked = true;
+            catDefaults();
+        }
+        clrArr = stops.slice(0, 20).map(hexToRgbArr); //tool max is 20 colors
+    } else {
+        if (!radios[1].checked) {
+            radios[1].checked = true;
+            gradDefaults();
+        }
+        let n = +document.getElementById('num_clrs').value;
+        let diverging = grp.type == 'diverging';
+        if (diverging && n % 2 == 0) {
+            n = n < 20 ? n + 1 : n - 1; //diverging needs an odd count
+        }
+        document.getElementById('diverging').checked = diverging;
+        //sample the map evenly (stops are 64 evenly spaced samples of the original map)
+        clrArr = chroma.scale(stops).mode('rgb').colors(n).map(hexToRgbArr);
+    }
+
+    updateGrid(clrArr, Array(clrArr.length).fill(0));
+    updateUndo();
+}
 
 function populatePlots() {
     var layout = {
         showlegend: false,
         height: 250,
-        width: 400,
+        width: 360, //leaves room for the distance matrix beside the two plots
         margin: {
             l: 20,
             r: 20,
@@ -257,19 +365,124 @@ function populatePlots() {
         staticPlot: true,
         showlegend: false
     });
+
+    drawDistMatrix();
+}
+
+function drawDistMatrix() {
+    //categorical view: pairwise perceptual distance (CIEDE2000 deltaE) between the colors,
+    //as a lower-triangle matrix labeled with the colors themselves. Follows the
+    //colorblind-simulation radio buttons in the Plots section.
+    let target = document.getElementById('dist-plot');
+    let clrs = undoArr[undoIdx] || [];
+    let n = clrs.length;
+    if (n < 2) {
+        target.innerHTML = '';
+        return;
+    }
+    const closeDE = 20; //below this, two colors are hard to tell apart in a plot
+    let cbtype = currentCBType();
+    let sim = clrs.map(c => toCB(c, cbtype).map(Math.round));
+    let css = c => 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')';
+    let shade = chroma.scale(['#f2f2f2', '#3a3a3a']).domain([0, 60]).mode('lab'); //grayscale: darker = more different
+
+    //lower triangle only (the matrix is symmetric): rows are colors 2..n, columns colors 1..n-1
+    let cell = Math.max(14, Math.min(36, Math.floor(330 / n)));
+    let showNums = cell >= 26;
+
+    let minDE = Infinity, minPair = [0, 1];
+    let html = '<div class="dist-grid" style="grid-template-columns: repeat(' + n + ', ' + cell + 'px); grid-auto-rows: ' + cell + 'px;">';
+    html += '<div></div>';
+    for (let j = 0; j < n - 1; j++) {
+        html += '<div class="dist-swatch" style="background:' + css(sim[j]) + '" title="Color ' + (j + 1) + '"></div>';
+    }
+    for (let i = 1; i < n; i++) {
+        html += '<div class="dist-swatch" style="background:' + css(sim[i]) + '" title="Color ' + (i + 1) + '"></div>';
+        for (let j = 0; j < n - 1; j++) {
+            if (j >= i) {
+                html += '<div></div>';
+                continue;
+            }
+            let de = chroma.deltaE(css(sim[i]), css(sim[j]));
+            let close = Math.round(de) < closeDE; //flag by the number shown, so a cell reading exactly closeDE is never flagged
+            if (de < minDE) {
+                minDE = de;
+                minPair = [j, i];
+            }
+            let bg = shade(de);
+            let ink = bg.luminance() < 0.3 ? '#fff' : '#1b1b1b';
+            let cls = 'dist-cell' + (close ? ' dist-close' : '');
+            html += '<div class="' + cls + '" style="background:' + bg.hex() + ';color:' + ink + '" title="Colors ' + (j + 1) + ' & ' + (i + 1) +
+                ': \u0394E ' + de.toFixed(1) + (close ? ' (hard to tell apart)' : '') + '">' + (showNums ? Math.round(de) : '') + '</div>';
+        }
+    }
+    html += '</div>';
+
+    let views = ['full color', 'deuteranopia', 'protanopia', 'tritanopia', 'grayscale'];
+    let summary = '<div class="dist-summary">Closest pair (' + views[cbtype] + '): ' +
+        '<span class="dist-chip" style="background:' + css(sim[minPair[0]]) + '"></span>' +
+        '<span class="dist-chip" style="background:' + css(sim[minPair[1]]) + '"></span> ' +
+        '<b>\u0394E ' + minDE.toFixed(1) + '</b>' + (Math.round(minDE) < closeDE ? ' (hard to tell apart)' : '') + '</div>';
+    let legend = '<div class="dist-legend">' +
+        '<span class="dist-legend-item">\u0394E 0<span class="dist-ramp" style="background:linear-gradient(to right,' +
+        shade(0).hex() + ',' + shade(60).hex() + ')"></span>60+</span>' +
+        '<span class="dist-legend-item"><span class="dist-close dist-key"></span>under ' + closeDE + ': hard to tell apart</span></div>';
+
+    target.innerHTML = '<div class="dist-title">Perceptual distance between colors (\u0394E)' +
+        '<span class="tooltip"></span><span class="tooltiptext">CIEDE2000 color difference between each pair of colors, in the color-vision view ' +
+        'selected on the left. Around 2 is just noticeable; pairs under ' + closeDE + ' are easy to confuse in a plot.</span></div>' +
+        summary + html + legend;
+
+    syncPlotHeights();
+}
+
+function syncPlotHeights() {
+    //make the line and scatter plots as tall as the distance matrix when they sit beside it
+    //(back to the default height when the matrix has wrapped below them)
+    let dist = document.getElementById('dist-plot');
+    let plots = ['line-plot', 'scatter-plot'].map(id => document.getElementById(id));
+    if (plots.some(p => !p.layout)) {
+        return; //plots not drawn yet
+    }
+    let besidePlots = dist.offsetHeight > 0 &&
+        Math.abs(dist.getBoundingClientRect().top - plots[0].getBoundingClientRect().top) < 5;
+    let h = besidePlots ? Math.max(180, Math.round(dist.offsetHeight)) : 250;
+    plots.forEach(p => {
+        if (p.layout.height != h) {
+            Plotly.relayout(p, { height: h });
+        }
+    });
 }
 
 
+function perceptMargins(nClrs) {
+    //pixel margins that put x=0 under the center of the first color column and
+    //x=nClrs-1 under the center of the last one
+    let plotDiv = document.getElementById('percept-plot');
+    let cells = document.querySelectorAll('#color-grid .row-1');
+    if (cells.length < 2 || cells.length != nClrs || plotDiv.offsetWidth == 0) {
+        return { l: 0, r: 0 };
+    }
+    let plotRect = plotDiv.getBoundingClientRect();
+    let first = cells[0].getBoundingClientRect();
+    let last = cells[cells.length - 1].getBoundingClientRect();
+    return {
+        l: Math.max(0, first.left + first.width / 2 - plotRect.left),
+        r: Math.max(0, plotRect.right - (last.left + last.width / 2))
+    };
+}
+
 function populatePercept(clrs) {
-    num_clrs = +document.getElementById('num_clrs').value;
+    let num_clrs = clrs.length;
+    let marg = perceptMargins(num_clrs);
 
     var layout = {
         showlegend: true,
         height: 250,
         // width: 800,
         margin: {
-            l: 0,
-            r: 0,
+            l: marg.l,
+            r: marg.r,
             b: 20,
             t: 20,
             pad: 0
@@ -282,7 +495,7 @@ function populatePercept(clrs) {
             autotick: true,
             ticks: '',
             showticklabels: false,
-            range: [0, num_clrs - 2]
+            range: [0, num_clrs - 1]
         },
         yaxis: {
             // autorange: true,
@@ -291,7 +504,7 @@ function populatePercept(clrs) {
             showline: false,
             autotick: true,
             // ticks: '',
-            showticklabels: true,
+            showticklabels: false,
             range: [0, 100]
         },
         legend: {
@@ -496,103 +709,64 @@ function makeSpectrum(clrs) {
 
 }
 
-function recolorImg(imgname, spec_clrs) {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.src = "./assets/img/" + imgname + '.png';
+//example images are grayscale; recolor them with the current spectrum.
+//sizing is handled in CSS (#img-flex canvas) so nothing moves on scroll/resize.
 
+function currentCBType() {
+    const ids = ['full', 'deut', 'prot', 'trit', 'gray'];
+    for (let i = 0; i < ids.length; i++) {
+        if (document.getElementById(ids[i]).checked) {
+            return i;
+        }
+    }
+    return 0;
+}
+
+function drawRecolored(imgname, cbtype) {
+    const st = recolorState[imgname];
+    if (!st || !st.img.complete || st.img.naturalWidth == 0) {
+        return;
+    }
     const canvas = document.getElementById(imgname);
-    var parent = canvas.parentNode;
-    var styles = getComputedStyle(parent);
-
-    // let w = parseInt(styles.getPropertyValue("width"), 10);
-    let maxh = parseInt(styles.getPropertyValue("height"), 10);
-    let maxw = canvas.parentElement.parentElement.parentElement.offsetWidth;
-    let imgratio = img.width / img.height;
-    let divFact = 4.5;
-
-    // console.log('max', maxh, maxw/divFact, maxw/divFact/imgratio)
-    let h = maxw / divFact / imgratio;
-
-    canvas.style.height = h + 'px';
-    canvas.style.width = h * imgratio + 'px';
-    canvas.style.paddingLeft = '.5em';
-    canvas.style.paddingRight = canvas.style.paddingLeft;
-    // console.log(canvas, canvas.parentElement, document.getElementById('export-target').offsetWidth, canvas.parentElement.parentElement.offsetWidth, canvas.parentElement.parentElement.parentElement.offsetWidth)
     const ctx = canvas.getContext("2d");
+    const img = st.img;
+    const spec_clrs = st.spec_clrs;
+    const ratio = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
+    const clrRatio = (spec_clrs.length - 1) / 255;
 
-    // canvas.width = Math.round(canvas.style.width); 
-    // canvas.height = Math.round(canvas.style.height); 
+    ctx.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight, 0, 0, img.naturalWidth * ratio, img.naturalHeight * ratio);
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const data = imageData.data;
 
-    var hRatio = canvas.width / img.width;
-    var vRatio = canvas.height / img.height;
-    var ratio = Math.min(hRatio, vRatio);
-
-    // console.log(canvas.width, canvas.style.width, canvas.height, canvas.style.height, img.width, img.height, ratio)
-
-
-    var clrRatio = (spec_clrs.length - 1) / 255;
-
-    img.onload = () => {
-        // ctx.drawImage(img, 0, 0, img.width, img.height, 0, 0, img.width * ratio, img.height * ratio);
-        convCB(0);
-        resizeCanvas();
-    };
-
-    const resizeCanvas = () => {
-        // console.log('resize')
-        maxw = canvas.parentElement.parentElement.parentElement.offsetWidth;
-        h = maxw / divFact / imgratio;
-        canvas.style.height = h + 'px';
-        canvas.style.width = h * imgratio + 'px';
-
-        let expw = document.getElementById('export-target').offsetWidth;
-        let emone = parseFloat(getComputedStyle(parent).fontSize);
-        let cfullw = (parseFloat(canvas.style.width) + emone) * 3;
-
-        if (expw > cfullw) {
-            canvas.style.paddingLeft = (expw - cfullw) / 6 + emone / 2 + 'px';
-            canvas.style.paddingRight = canvas.style.paddingLeft;
-        } else {
-            canvas.style.paddingLeft = '.5em';
-            canvas.style.paddingRight = canvas.style.paddingLeft;
-        }
+    //cache the converted colors so each spectrum entry is only converted once
+    const lut = spec_clrs.map(c => toCB(hexToRgbArr(c), cbtype));
+    for (let i = 0; i < data.length; i += 4) {
+        //converting from grayscale img so mapping is easy
+        let rgb = lut[Math.floor(data[i] * clrRatio)];
+        data[i] = rgb[0]; //red
+        data[i + 1] = rgb[1]; //green
+        data[i + 2] = rgb[2]; //blue
     }
+    ctx.putImageData(imageData, 0, 0);
+}
 
-    const convCB = (cbtype) => {
-        ctx.drawImage(img, 0, 0, img.width, img.height, 0, 0, img.width * ratio, img.height * ratio);
-        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const data = imageData.data;
+function recolorImg(imgname, spec_clrs) {
+    let st = recolorState[imgname];
+    if (!st) {
+        //first call for this image: load it once and hook up the colorblind radios once
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        st = recolorState[imgname] = { img: img, spec_clrs: spec_clrs };
+        img.onload = () => drawRecolored(imgname, currentCBType());
+        img.src = "./assets/img/" + imgname + '.png';
 
-        for (let i = 0; i < data.length; i += 4) {
-            //converting from grayscale img so mapping is easy 
-            let rgb = toCB(hexToRgbArr(spec_clrs[Math.floor(data[i] * clrRatio)]), cbtype);
-            data[i] = rgb[0]; //red
-            data[i + 1] = rgb[1]; //green
-            data[i + 2] = rgb[2]; //blue
-        }
-        ctx.putImageData(imageData, 0, 0);
-    };
-
-    const inputs = document.querySelectorAll("[name=radio-cbtype]");
-    for (const input of inputs) {
-        input.addEventListener("change", (evt) => {
-            switch (evt.target.id) {
-                case 'deut':
-                    return convCB(1);
-                case 'prot':
-                    return convCB(2);
-                case 'trit':
-                    return convCB(3);
-                case 'gray':
-                    return convCB(4);
-                default:
-                    return convCB(0);
-            }
+        document.querySelectorAll("[name=radio-cbtype]").forEach(input => {
+            input.addEventListener("change", () => drawRecolored(imgname, currentCBType()));
         });
+        return;
     }
-
-    window.addEventListener("resize", resizeCanvas);
+    st.spec_clrs = spec_clrs;
+    drawRecolored(imgname, currentCBType());
 }
 
 
@@ -641,6 +815,7 @@ function restylePlot() {
             }
         }
     }
+    drawDistMatrix();
 }
 
 function resetDefaults() {
@@ -667,17 +842,56 @@ function resetDefaults() {
 
 }
 
+function applySmoothed() {
+    //gradient only: make the Smoothed row (clrOut) the selected colors in the top row
+    if (curScheme != 'grad' || clrOut.length != undoArr[undoIdx].length) {
+        return;
+    }
+    //the two rows only differ in locked columns, where the top row keeps the chosen color
+    setLockedTopRow(clrOut.map(c => c.slice()));
+    updateUndo();
+}
+
+function setLockedTopRow(clrs) {
+    //write the top (Full color) cell and picker of each LOCKED column. updateGrid/resetCol
+    //deliberately skip these, so undo/redo and "Use smoothed colors" use this to set them exactly.
+    let cols = document.getElementById('color-grid').children;
+    let locks = getLocked();
+    for (let i = 0; i < cols.length && i < clrs.length; i++) {
+        if (!locks[i]) {
+            continue;
+        }
+        let rgb = "rgb(" + clrs[i][0] + "," + clrs[i][1] + "," + clrs[i][2] + ")";
+        document.getElementsByClassName('grid-cell row-1 ' + cols[i].id)[0].style.backgroundColor = rgb;
+        let picker = cpickArr['cpick-' + cols[i].id];
+        if (picker) {
+            picker.setColor(rgb);
+        }
+    }
+}
+
+function switchToCat() {
+    //clicking the Categorical radio: coming from a gradient, keep the current colors (and locks)
+    //instead of generating a new set. Otherwise behave like before.
+    if (curScheme != 'grad') {
+        catDefaults();
+        return;
+    }
+    let clrs = undoArr[undoIdx].map(c => c.slice());
+    let locks = getLocked();
+
+    catSettings();
+    updateGrid(clrs, locks); //rebuilds the grid in categorical layout
+    updateUndo();
+    checkMinWidth();
+    togglePlots(clrs);
+
+    catVisited = true;
+}
+
 function catDefaults() {
+    catSettings();
     document.getElementById('num_clrs').value = 6;
-    document.getElementById('min_bright').value = 30;
-    document.getElementById('max_bright').value = 80;
-
-    document.getElementById('light-correct-check').style.display = 'none';
-    document.getElementById('smooth_grad').style.display = 'none';
-    document.getElementById('diverging-check').style.display = 'none';
-    document.getElementById('smoothlabel').style.visibility = 'hidden';
-
-    document.getElementById('color-grid').style.justifyContent = 'flex-start'; 
 
     regenColors();
 
@@ -687,7 +901,26 @@ function catDefaults() {
     //remove pictures and add plots
 }
 
+function catSettings() {
+    //settings/UI for categorical mode (no color generation)
+    curScheme = 'cat';
+    document.getElementById('min_bright').value = 30;
+    document.getElementById('max_bright').value = 80;
+
+    document.getElementById('light-correct-check').style.display = 'none';
+    document.getElementById('smooth_grad').style.display = 'none';
+    document.getElementById('diverging-check').style.display = 'none';
+    document.getElementById('force-ends-check').style.display = 'none';
+    document.getElementById('force-ends-br').style.display = 'none';
+    document.getElementById('smoothlabel').style.visibility = 'hidden';
+    document.getElementById('apply-smooth-wrap').style.display = 'none';
+
+    document.getElementById('color-grid').style.justifyContent = 'flex-start'; 
+}
+
 function gradDefaults() {
+    curScheme = 'grad';
+    stretchLocksNext = true; //first/last locked colors become the gradient's ends
     document.getElementById('num_clrs').value = 9;
     document.getElementById('min_bright').value = 10;
     document.getElementById('max_bright').value = 90;
@@ -695,7 +928,10 @@ function gradDefaults() {
     document.getElementById('light-correct-check').style.display = 'inline';
     document.getElementById('smooth_grad').style.display = 'inline';
     document.getElementById('smoothlabel').style.visibility = 'visible';
+    document.getElementById('apply-smooth-wrap').style.display = 'inline';
     document.getElementById('diverging-check').style.display = 'inline';
+    document.getElementById('force-ends-check').style.display = 'inline';
+    document.getElementById('force-ends-br').style.display = 'inline';
 
     document.getElementById('color-grid').style.justifyContent = 'space-between'; 
     // justify - content: space - between in the color - grid div
@@ -803,6 +1039,7 @@ function togglePlots(clrArr) {
         //remove the images and replace with the plots
         document.getElementById('line-plot').style.display = 'inline';
         document.getElementById('scatter-plot').style.display = 'inline';
+        document.getElementById('dist-plot').style.display = 'block';
         document.getElementById('lowfreq').style.display = 'none';
         document.getElementById('highfreq').style.display = 'none';
         document.getElementById('ramonycajal').style.display = 'none';
@@ -825,6 +1062,7 @@ function togglePlots(clrArr) {
 
         document.getElementById('line-plot').style.display = 'none';
         document.getElementById('scatter-plot').style.display = 'none';
+        document.getElementById('dist-plot').style.display = 'none';
         document.getElementById('lowfreq').style.display = 'inline';
         document.getElementById('highfreq').style.display = 'inline';
         document.getElementById('ramonycajal').style.display = 'inline';
@@ -841,23 +1079,53 @@ function togglePlots(clrArr) {
     }
 }
 
+function stretchLocks(curClrs, lockedVals, n) {
+    //map the current colors/locks onto n columns so the first locked color lands in the
+    //first column and the last locked color in the last column; locks in between keep
+    //their relative spacing. Used when switching to gradient or when the column count changed.
+    let lockIdx = indexByBool([...Array(lockedVals.length).keys()], lockedVals);
+    let outClrs = Array.from({ length: n }, (_, i) => curClrs[Math.min(curClrs.length - 1, Math.round(i * (curClrs.length - 1) / Math.max(1, n - 1)))]);
+    let outLocks = Array(n).fill(0);
+    if (lockIdx.length == 0) {
+        return [outClrs, outLocks];
+    }
+    let first = lockIdx[0];
+    let span = lockIdx[lockIdx.length - 1] - first;
+    let prev = -1;
+    for (let k = 0; k < lockIdx.length; k++) {
+        let pos = (lockIdx.length == 1) ? 0 : Math.round((lockIdx[k] - first) / span * (n - 1));
+        //keep positions distinct and leave room for the locks still to place
+        pos = Math.max(pos, prev + 1);
+        pos = Math.min(pos, n - (lockIdx.length - k));
+        outClrs[pos] = curClrs[lockIdx[k]];
+        outLocks[pos] = 1;
+        prev = pos;
+    }
+    return [outClrs, outLocks];
+}
+
 function regenColorsGrad() {
     // console.log('gradient generate colors')
 
+    let num_clrs = +document.getElementById('num_clrs').value; 
+    let curClrs = undoArr[undoIdx];
     let newLocks = getLocked();
+    if (stretchLocksNext || newLocks.length != num_clrs) {
+        [curClrs, newLocks] = stretchLocks(curClrs, newLocks, num_clrs);
+    }
+    stretchLocksNext = false;
     const locksum = newLocks.reduce((partialSum, a) => partialSum + a, 0);
     let clrArr = [];
-    let num_clrs = +document.getElementById('num_clrs').value; 
     var outLocks = Array(num_clrs).fill(0);
     var divergeBool = document.getElementById('diverging').checked;
 
     if (divergeBool) {
-        let tmp = interpValsDiverging();
+        let tmp = interpValsDiverging(curClrs, newLocks);
         clrArr = tmp[0];
         outLocks = tmp[1];
     }
     else if (locksum <= 2) {
-        clrArr = interpVals();
+        clrArr = interpVals(curClrs, newLocks);
 
         // newLocks.fill(0); //set all to zeros
         //now update the relevant locking! 
@@ -871,7 +1139,7 @@ function regenColorsGrad() {
     } else {
         //MULTI-HUE WITH STEP CORRECTION
         //this is in line with: https://www.vis4.net/blog/2013/09/mastering-multi-hued-color-scales/
-        let tmp = interpMulti(); //UPDATE THIS -- deal with >20 case. 
+        let tmp = interpMulti(curClrs, newLocks); //UPDATE THIS -- deal with >20 case. 
         //also update this to deal with diverging colormaps....
         clrArr = tmp[0];
         //technically could use the locks from this function (nearest similar)
@@ -881,6 +1149,10 @@ function regenColorsGrad() {
         // for (var i = 0; i < tmp[1].length; i++) {
         //     outLocks[tmp[1][i]] = 1;
         // }
+    }
+
+    if (document.getElementById('forceends').checked) {
+        clrArr = forceEndLightness(clrArr, divergeBool);
     }
 
     return [clrArr, outLocks];
@@ -1150,9 +1422,13 @@ function updateGrid(clrArr, lockedArr) {
             
             //add a color
             populateColor(...clrArr[i])
-            document.getElementById('num_clrs').value++;
             //pass out elem in case locking is needed!
             elem = e.children[i]; //define this so I can pass to locking
+            if (!elem) {
+                //column wasn't added (grid too narrow for more colors - see checkMinWidth)
+                break;
+            }
+            document.getElementById('num_clrs').value++;
             // console.log('hi', elem)
             // console.log(lockedArr[i], elem.children[0].children[0].classList.contains('locked'))
 
@@ -1194,6 +1470,7 @@ function undo() {
     undoIdx--;
 
     updateGrid(undoArr[undoIdx], lockArr[undoIdx]);
+    setLockedTopRow(undoArr[undoIdx]);
 
     document.getElementById('redo').disabled = false;
     if (undoIdx == 0) {
@@ -1209,6 +1486,7 @@ function redo() {
     undoIdx++;
     //step forward in undo Array
     updateGrid(undoArr[undoIdx], lockArr[undoIdx]);
+    setLockedTopRow(undoArr[undoIdx]);
 
     document.getElementById('undo').disabled = false;
     //if at the end of the array, disable
@@ -1546,17 +1824,15 @@ function randColor() {
     return [r, g, b];
 }
 
-function interpVals() {
-    //TODO deal with locking??
+function interpVals(curClrs, lockedVals) {
     //GRADIENT PROCESSING
     //get random colors for 2 ends of spectrum 
     //interpolate between them
     //locked colors
     var st_clrs = [];
-    var lockedVals = getLocked();
     for (var i = 0; i < lockedVals.length; i++) {
         if (lockedVals[i] == 1) {
-            st_clrs.push(undoArr[undoIdx][i]);
+            st_clrs.push(curClrs[i]);
         }
     }
 
@@ -1595,13 +1871,12 @@ function interpVals() {
 
 
 
-function interpValsDiverging() {
+function interpValsDiverging(curClrs, lockedVals) {
     //GRADIENT PROCESSING
     //get random colors for 2 ends of spectrum plus midpoint
     //interpolate between them
     //locked colors
     var st_clrs = [];
-    var lockedVals = getLocked();
     let num_clrs = +document.getElementById('num_clrs').value;
     let locksum = lockedVals.reduce((partialSum, a) => partialSum + a, 0);
     var outLocks = Array(num_clrs).fill(0); //will fill this in later. TODO may need to toggle locks in here??
@@ -1612,7 +1887,7 @@ function interpValsDiverging() {
     //get the colors and the locations of them
     for (var i = 0; i < lockedVals.length; i++) {
         if (lockedVals[i] == 1) {
-            st_clrs.push(undoArr[undoIdx][i]);
+            st_clrs.push(curClrs[i]);
             lockIdx.push(i);
         }
     }
@@ -1677,7 +1952,7 @@ function interpValsDiverging() {
         }
         lockIdx.splice(index, 0, setpoints[1]);
         setbool[1] = true; 
-        st_clrs.splice(index, 0, undoArr[undoIdx][setpoints[1]]);
+        st_clrs.splice(index, 0, curClrs[setpoints[1]]);
     }
 
     // console.log('set', setbool, setpoints)
@@ -1689,7 +1964,7 @@ function interpValsDiverging() {
     // console.log(st_clrs.length, st_clrs[0])
     let tmp_st = indexByBool(setpoints, setbool).map(i => lockIdx.indexOf(i)); 
     let tmpIdx = lockIdx.concat(indexByBool(setpoints, setbool.map(i => !i))); 
-    tmpIdx.sort();
+    tmpIdx.sort((a, b) => a - b);
     // console.log(tmpIdx)
     if (tmp_st.length<3){
         //generate additional set points here
@@ -1715,6 +1990,9 @@ function interpValsDiverging() {
         }
     }
     // console.log(st_clrs.length, st_clrs, tmpIdx)
+
+    //make sure the two ends are well separated in color (only changes ends that weren't locked)
+    st_clrs = separateEnds(st_clrs, !setbool[0], !setbool[2], tmpIdx.indexOf(setpoints[1]));
 
     //now control lightness on either end
     let lab_clrs = st_clrs.map(rgb2lab);
@@ -1753,6 +2031,60 @@ function interpValsDiverging() {
     }
 
     return [new_clrs, outLocks];
+}
+
+function separateEnds(clrs, free0, free1, midPos) {
+    //diverging colormaps: push the two end colors apart in hue/chroma.
+    //distance is measured in the a*b* plane because lightness of the ends is often
+    //equalized afterwards (lightness correction / forced endpoints).
+    //clrs are rgb; free0/free1 say whether each end was generated (and so may be replaced).
+    const minSep = 80;      //required a*b* distance between the two ends
+    const minFromMid = 25;  //each end must also stand out from the midpoint (deltaE)
+    const nTries = 300;
+
+    let last = clrs.length - 1;
+    if (!free0 && !free1) {
+        return clrs; //both ends chosen by the user
+    }
+
+    let abDist = function (c1, c2) {
+        let l1 = rgb2lab(c1), l2 = rgb2lab(c2);
+        return Math.hypot(l1[1] - l2[1], l1[2] - l2[2]);
+    };
+    let okFromMid = function (c) {
+        return midPos <= 0 || midPos >= last || deltaE(rgb2lab(c), rgb2lab(clrs[midPos])) >= minFromMid;
+    };
+
+    if (abDist(clrs[0], clrs[last]) >= minSep && okFromMid(clrs[0]) && okFromMid(clrs[last])) {
+        return clrs; //already far enough apart
+    }
+
+    //replace the end that is free (if both are free, keep the left one and re-pick the right)
+    let replaceIdx = free1 ? last : 0;
+    let anchor = clrs[replaceIdx == last ? 0 : last];
+
+    let best = clrs[replaceIdx];
+    let bestDist = abDist(best, anchor);
+    let good = [];
+    for (let k = 0; k < nTries; k++) {
+        let c = randColor();
+        if (!okFromMid(c)) {
+            continue;
+        }
+        let d = abDist(c, anchor);
+        if (d >= minSep) {
+            good.push(c);
+        }
+        if (d > bestDist) {
+            best = c;
+            bestDist = d;
+        }
+    }
+
+    let out = clrs.slice();
+    //pick randomly among the sufficiently-far candidates to keep variety; otherwise take the farthest
+    out[replaceIdx] = good.length > 0 ? good[Math.floor(Math.random() * good.length)] : best;
+    return out;
 }
 
 function doInterp(clrArr, num_clrs, lockLocs){
@@ -1831,7 +2163,7 @@ function interpolateArray(data, fitCount) {
 };
 
 
-function interpMulti() {
+function interpMulti(curClrs, lockedVals) {
     //TODO deal with locking??
     //GRADIENT PROCESSING
     //this one assumes at least 3 values are checked. Therefore, it will do the following: 
@@ -1841,9 +2173,8 @@ function interpMulti() {
     //average the Bezier and lightness correction
     //then figure out which colors are closest to original locked colors and check those boxes
     let num_clrs = +document.getElementById('num_clrs').value;
-    var st_clrs = indexByBool(undoArr[undoIdx], getLocked());
+    var st_clrs = indexByBool(curClrs, lockedVals);
 
-    var lockedVals = getLocked();
     var outLocks = Array(+document.getElementById('num_clrs').value).fill(0);
     var indexedLocks = indexByBool([...Array(lockedVals.length).keys()], lockedVals);
     indexedLocks[0] = 0; //force first one to be locked
@@ -1908,6 +2239,62 @@ function interpDiverging(){
     //treat as interpMulti or regular but with set point at midpoint and lightness forcing on both ends
 }
 
+function forceEndLightness(rgbArr, diverging) {
+    //pin the lightness of the gradient ends to the min/max lightness settings.
+    //the darker end goes to min, the lighter end to max (diverging: ends vs midpoint).
+    //colors in between are shifted by a linearly blended offset, so the shape of the
+    //lightness curve (including any lightness correction) is preserved.
+    let minL = +document.getElementById('min_bright').value;
+    let maxL = +document.getElementById('max_bright').value;
+    let lab = rgbArr.map(rgb2lab);
+    let n = lab.length;
+    let targets = new Array(n); //target L for each color, filled per segment
+
+    let shiftSegment = function (i0, i1, t0, t1) {
+        let d0 = t0 - lab[i0][0];
+        let d1 = t1 - lab[i1][0];
+        for (let i = i0; i <= i1; i++) {
+            let t = (i1 == i0) ? 0 : (i - i0) / (i1 - i0);
+            targets[i] = lab[i][0] + d0 * (1 - t) + d1 * t;
+        }
+    };
+
+    if (diverging && n >= 3) {
+        let mid = Math.floor(n / 2);
+        let endAvg = (lab[0][0] + lab[n - 1][0]) / 2;
+        //midpoint lighter than the ends -> dark ends, light middle (and vice versa)
+        let endT = lab[mid][0] >= endAvg ? minL : maxL;
+        let midT = lab[mid][0] >= endAvg ? maxL : minL;
+        shiftSegment(0, mid, endT, midT);
+        shiftSegment(mid, n - 1, midT, endT);
+    } else {
+        //keep the existing direction of the gradient
+        if (lab[0][0] <= lab[n - 1][0]) {
+            shiftSegment(0, n - 1, minL, maxL);
+        } else {
+            shiftSegment(0, n - 1, maxL, minL);
+        }
+    }
+
+    return lab.map(function (c, i) {
+        let L = Math.max(0, Math.min(100, targets[i]));
+        return labToRgbInGamut([L, c[1], c[2]]);
+    });
+}
+
+function labToRgbInGamut(lab) {
+    //lab2rgb clips out-of-gamut colors, which changes their lightness.
+    //reduce chroma (keeping hue) until the color round-trips with the requested L.
+    let a = lab[1], b = lab[2];
+    let rgb = lab2rgb(lab);
+    for (let k = 0; k < 30 && Math.abs(rgb2lab(rgb)[0] - lab[0]) > 0.5; k++) {
+        a *= 0.9;
+        b *= 0.9;
+        rgb = lab2rgb([lab[0], a, b]);
+    }
+    return rgb.map(Math.round);
+}
+
 function correctLight(hexClrArr) {
     //convert hex to lab
     let labClr = []
@@ -1954,8 +2341,8 @@ function indexOfMax(arr) {
 
 function validBright(elem) {
     // console.log('bright')
-    let minL = document.getElementById('min_bright').value;
-    let maxL = document.getElementById('max_bright').value;
+    let minL = +document.getElementById('min_bright').value; //numbers, not strings ("9" > "10" as text)
+    let maxL = +document.getElementById('max_bright').value;
     let mingap = 5;
 
     //also reset if out of range, which is allowed manually but not clicking
@@ -2062,6 +2449,9 @@ function checkMinWidth() {
         // console.log(parseFloat(getComputedStyle(e).fontSize) * 2);
         // console.log('min', min_width, max_cols)
         // console.log(e.offsetWidth, e.offsetLeft)
+    } else {
+        //few columns (e.g. grid just cleared to rebuild): always room to add more
+        document.getElementById('add-color').disabled = false;
     }
 }
 

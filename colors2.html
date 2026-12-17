@@ -23,6 +23,7 @@
     <div id="header">
         <h1>Chameleon</h1>
         <h2>Colorblind-friendly color palette generator</h2>
+        <p class="byline">by <a href="/">Maria Jantz</a></p>
     </div>
 
     <div id="content">
@@ -53,6 +54,16 @@
                     <button id="reset" type="button" onclick="">Reset Default</button>
                     <br><br>
                     <button class="click" id='generate' type="button" onclick="">Generate colors</button>
+                    <br><br>
+                    <div id="mpl-load">
+                        <span>Load matplotlib colormap</span>
+                        <span class="tooltip"></span><span class="tooltiptext">Load one of matplotlib's built-in colormaps, sampled at the
+                            current number of colors. In categorical mode, any map loads as a categorical set. In gradient mode,
+                            qualitative maps switch to categorical with all of their colors; diverging maps turn on the diverging
+                            option and use an odd number of colors.</span>
+                        <br>
+                        <select id="mpl-cmap"></select>
+                    </div>
                 </div>
 
                 <div id="settings-right" class="right">
@@ -75,6 +86,13 @@
                         <span class="tooltiptext">Generate colors darker than this value (100 is white; based on CIELAB L*
                                 value).</span>
 
+                    </label>
+                    <br id="force-ends-br">
+                    <label id="force-ends-check">
+                        <input id='forceends' type="checkbox">
+                        <span>Force endpoints to min/max lightness</span>
+                        <span class="tooltip"></span><span class="tooltiptext">Sets the darker end of the gradient to the minimum lightness and the lighter end
+                            to the maximum lightness. For a diverging colormap, both ends and the midpoint are set.</span>
                     </label>
                     <!-- <br>
                     <label class="c2">
@@ -150,11 +168,17 @@
             <div class="flex-container">
 
                 <div class="left" id="colors-left">
-                    <button class="click" id='regenerate' type="button" onclick="">Regenerate Colors</button>
+                    <button class="click" id='regenerate' type="button" onclick="">Regenerate colors</button>
                     <br><br>
 
-                    <button id="add-color" type="button" onclick="">Add Color</button>
+                    <button id="add-color" type="button" onclick="">Add color</button>
                                 <br><br>
+                    <span id="apply-smooth-wrap">
+                        <button id="apply-smooth" type="button">Use smoothed colors</button>
+                        <span class="tooltip"></span><span class="tooltiptext">Copy the Smoothed row into the top (Full color) row so the
+                            smoothed colors become the selected colors. Locks are retained.</span>
+                        <br><br>
+                    </span>
                     <label for="sort">Sort by:</label>
                     <select name="sort" id="sort">
                         <option value="none">Color Distance</option>
@@ -265,6 +289,7 @@
                     <!-- <p>scatter, lines, blobs with alpha, perceptual uniformity of sorted array</p> -->
                     <div id="line-plot"></div>
                     <div id="scatter-plot"></div>
+                    <div id="dist-plot"></div>
 
                     <div id="img-flex">
                         <canvas id="lowfreq" height="225px" width="300px"></canvas>
@@ -410,12 +435,14 @@
                     Machado et al</a>
                 on calculating colorblindness visualizations,
                 <a href="https://github.com/antimatter15/rgb-lab">RGB-CIELAB color conversions</a>, <a
-                    style='padding-bottom: 3em;' href="https://gka.github.io/palettes/">Multi-hue color scales</a>
+                    style='padding-bottom: 3em;' href="https://gka.github.io/palettes/">Multi-hue color scales</a>, 
+                <a href="https://www.kennethmoreland.com/color-maps/ColorMapsExpanded.pdf">Moreland on diverging maps</a>
 
             </div>
         </div>
     </div>
 
+    <script src="assets/js/mplcmaps.js"></script>
     <script type='module' src="assets/js/colors2.js"></script>
     </div>
 
